@@ -13,7 +13,7 @@ import { clientView, clientFarmView } from './client.js';
 import { progressReportView } from './report.js';
 import { handoverHomeView, handoverFlowView, handoversView, handoverDetailView } from './handover.js';
 
-export const APP_VERSION = '0.8.0';
+export const APP_VERSION = '0.8.1';
 
 // [path, view, roles allowed]. Roles: field (worker), manager, client.
 const ROUTES = [
@@ -39,8 +39,11 @@ const ROUTES = [
   ['/client/report', progressReportView, ['client', 'manager', 'supervisor']],
   ['/handover', handoverHomeView, ['field', 'manager', 'supervisor']],
   ['/handover/:farmId', handoverFlowView, ['field', 'manager', 'supervisor']],
-  ['/handovers', handoversView, ['client', 'manager', 'supervisor']],
-  ['/handovers/:id', handoverDetailView, ['field', 'client', 'manager', 'supervisor']],
+  ['/handovers', handoversView, ['manager', 'supervisor']],
+  ['/handovers/:id', handoverDetailView, ['field', 'manager', 'supervisor']],
+  // the client's side: read only, published reports only (management sees exactly the same here)
+  ['/client/handovers', handoversView, ['client', 'manager', 'supervisor']],
+  ['/client/handovers/:id', handoverDetailView, ['client', 'manager', 'supervisor']],
 ];
 
 function match(path) {

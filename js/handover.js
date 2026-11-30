@@ -17,6 +17,9 @@ export const DISCLAIMER = {
   pt: 'Este relatório foi gerado automaticamente pelo sistema GAZI FIELD, com base em dados recolhidos e comunicados a partir do terreno, e reflecte a informação existente no sistema à data da sua emissão. A informação apresentada está sujeita à integridade dos dados e à exactidão dos relatos recebidos, e a emissão deste relatório não constitui verificação independente da sua exactidão ou integridade. Salvo erro ou omissão (S.E.O.).',
 };
 const L = o => o[getLang()] || o.en;
+// The client's pages: read only, published reports only, whoever is looking.
+const asClient = () => me().role === 'client' || location.hash.startsWith('#/client/');
+const onPage = () => /^#\/(client\/)?handover/.test(location.hash);
 const rerender = () => window.dispatchEvent(new Event('rerender'));
 // The stored ids follow the client's document (3.1…11.12); people see them numbered from 1.
 export const num = id => String(id).replace(/^\d+/, n => +n - 2);
@@ -82,7 +85,7 @@ async function run() {
     S.error = null;
   } catch (e) { S.error = e.message; }
   await persist();
-  if (JSON.stringify(S) !== before && location.hash.startsWith('#/handover')) rerender();
+  if (JSON.stringify(S) !== before && onPage()) rerender();
 }
 async function push(r, ask) {
   r.error = null;
@@ -119,7 +122,7 @@ async function push(r, ask) {
   }
 }
 window.addEventListener('online', handoverSync);
-setInterval(() => { if (me() && document.visibilityState === 'visible' && (location.hash.startsWith('#/handover') || Object.keys(S.recs).length)) handoverSync(); }, 20e3);
+setInterval(() => { if (me() && document.visibilityState === 'visible' && (onPage() || Object.keys(S.recs).length)) handoverSync(); }, 20e3);
 // While someone is typing, the screen is left alone.
 const commit = () => persist().then(() => { if (!['TEXTAREA', 'INPUT'].includes(document.activeElement?.tagName) || document.activeElement.type === 'checkbox') rerender(); handoverSync(); });
 
@@ -455,7 +458,8 @@ const askAI = (handover, note, n) => sb.functions.invoke(HANDOVER_AI_FUNCTION, {
 // One shape for both. Client: published copies from the server. Management: the published copy, or the report as edited so far.
 export function portalRows() {
   if (me().role === 'client') return S.rows.map(x => ({ ...x, published: true, english: Object.values(x.notes || {}).map(n => ({ ref: n.ref, en: n.en })) }));
-  return S.rows.filter(x => x.status !== 'draft').map(x => {
+  const rows = S.rows.filter(x => x.status !== 'draft' && (!asClient() || x.published));
+  return rows.map(x => {
     const rv = x.review || {}, all = S.media.filter(m => m.handover_id === x.id), p = x.published;
     if (p) return { ...x, ...p, raw: x, all, published: true, english: Object.values(p.notes).map(n => ({ ref: n.ref, en: n.en })) };
     const hide = rv.hide || [];
@@ -474,20 +478,21 @@ export function exceptions(x) {
 }
 export async function handoversView() {
   await load(); handoverSync();
+  const mgr = !asClient(), base = mgr ? '#/handovers' : '#/client/handovers';
   const qp = new URLSearchParams(location.hash.split('?')[1] || ''), st = qp.get('s') || '';
   const all = portalRows(), top = all.filter(x => !all.some(y => y.farm_id === x.farm_id && y.version > x.version));
   const wait = x => !x.published, n = s => top.filter(x => (s === 'wait' ? wait(x) : s === 'part' ? ['partial', 'reservations', 'blocked'].includes(x.status) : x.status === s)).length;
   const show = top.filter(x => !st || (st === 'wait' ? wait(x) : st === 'part' ? ['partial', 'reservations', 'blocked'].includes(x.status) : x.status === st));
   const name = x => farmTitle(farm(x.farm_id) || { id: x.farm_id, name: x.details.farm_name });
-  const card = x => `<a class="card flat stack ho-card ${x.status}" data-row="${esc(name(x).toLowerCase())}" href="#/handovers/${x.id}"><strong>${esc(name(x))}</strong>
-    ${isMgr(me()) ? `<div><span class="tag ${x.published ? 'ok' : 'amber'}">${esc(h(x.published ? 'published' : 'wait_approval'))}</span></div>` : ''}<div class="row between"><span>${statusTag(x.status)}</span><span class="small muted">${esc(ddmmyyyy((x.submitted_at || '').slice(0, 10)))}</span></div>
+  const card = x => `<a class="card flat stack ho-card ${x.status}" data-row="${esc(name(x).toLowerCase())}" href="${base}/${x.id}"><strong>${esc(name(x))}</strong>
+    ${mgr ? `<div><span class="tag ${x.published ? 'ok' : 'amber'}">${esc(h(x.published ? 'published' : 'wait_approval'))}</span></div>` : ''}<div class="row between"><span>${statusTag(x.status)}</span><span class="small muted">${esc(ddmmyyyy((x.submitted_at || '').slice(0, 10)))}</span></div>
     <div class="small muted">📷 ${x.media.filter(m => m.kind === 'photo').length} · 🎬 ${x.media.filter(m => m.kind === 'video').length} · v${x.version}${unresolved(x).length ? ` · ⚠ ${unresolved(x).length}` : ''}</div></a>`;
   const regions = [...new Set(show.map(x => x.details.region || farm(x.farm_id)?.region || '—'))].sort(byRegion);
-  const kpi = (v, s, label) => `<a class="kpi center" style="background:${st === s ? '#e4efe9' : '#fff'};text-decoration:none;color:inherit" href="#/handovers${s ? `?s=${s}` : ''}"><span class="v">${v}</span><span>${esc(label)}</span></a>`;
+  const kpi = (v, s, label) => `<a class="kpi center" style="background:${st === s ? '#e4efe9' : '#fff'};text-decoration:none;color:inherit" href="${base}${s ? `?s=${s}` : ''}"><span class="v">${v}</span><span>${esc(label)}</span></a>`;
   return {
-    html: `<div class="screen wide">${topbar({ back: me().role === 'client' ? '#/client' : undefined })}<main class="content">${isMgr(me()) ? mgrNav('handover') : ''}
-      <div class="row between"><div><div class="eyebrow">🤝 ${esc(h('handover'))}</div><h1 class="h1">${esc(h('portal'))}</h1></div>${isMgr(me()) ? `<a class="btn sm" href="#/handover">＋ ${esc(h('start'))}</a>` : ''}</div>
-      <div class="grid c4">${kpi(top.length, '', h('all_submitted'))}${kpi(n('full'), 'full', h('st_full'))}${kpi(n('part'), 'part', h('st_part'))}${isMgr(me()) ? kpi(n('wait'), 'wait', h('wait_approval')) : ''}</div>
+    html: `<div class="screen wide">${topbar({ back: mgr ? undefined : '#/client' })}<main class="content">${mgr ? mgrNav('handover') : ''}
+      <div class="row between"><div>${mgr ? `<div class="eyebrow">🤝 ${esc(h('handover'))}</div>` : ''}<h1 class="h1">${esc(h('portal'))}</h1></div>${mgr ? `<a class="btn sm" href="#/handover">＋ ${esc(h('start'))}</a>` : ''}</div>
+      <div class="grid ${mgr ? 'c4' : 'c3'}">${kpi(top.length, '', h(mgr ? 'all_submitted' : 'portal'))}${kpi(n('full'), 'full', h('st_full'))}${kpi(n('part'), 'part', h('st_part'))}${mgr ? kpi(n('wait'), 'wait', h('wait_approval')) : ''}</div>
       <input class="input" data-q placeholder="${esc(tApp('search'))}" autocomplete="off">
       ${regions.map(g => `<section class="stack"><h2 class="h2">${esc(g)}</h2><div class="farmgrid">${show.filter(x => (x.details.region || farm(x.farm_id)?.region || '—') === g).sort((a, b) => byFarmCode({ id: a.farm_id }, { id: b.farm_id })).map(card).join('')}</div></section>`).join('') || `<div class="empty">${esc(h('none_yet'))}</div>`}
       ${S.error ? `<div class="small" style="color:var(--red)">${esc(h('sync_later'))}</div>` : ''}</main></div>`,
@@ -498,14 +503,14 @@ export async function handoversView() {
 export async function handoverDetailView({ id }) {
   await load(); handoverSync();
   const x = portalRows().find(r => r.id === id);
-  if (!x) return { html: `<div class="screen wide">${topbar({ back: '#/handovers' })}<main class="content"><div class="empty">…</div></main></div>` };
-  const f = farm(x.farm_id) || { id: x.farm_id, name: x.details.farm_name, region: x.details.region }, mgr = isMgr(me());
+  if (!x) return { html: `<div class="screen wide">${topbar({ back: asClient() ? '#/client/handovers' : '#/handovers' })}<main class="content"><div class="empty">…</div></main></div>` };
+  const f = farm(x.farm_id) || { id: x.farm_id, name: x.details.farm_name, region: x.details.region }, mgr = isMgr(me()) && !asClient();
   const can = mgr && S.can, edit = can && !x.published, w = x.raw || x, rv = w.review || {}, raw = mgr ? liveNotes(w) : [], exc = exceptions(x), lang = getLang() === 'pt' ? 'pt' : 'en';
   const tag = v => `<span class="tag ${v === 'yes' ? 'ok' : v === 'na' ? '' : 'warn'}">${esc(h(v || 'nt'))}</span>`;
   const label = ref => (/^[pv]/.test(ref) ? `${L(sectionOf(ref.slice(1)).name)} · ${h(ref[0] === 'p' ? 'no_photo' : 'no_video')}` : ref === 'general' ? h('general_notes') : num(ref));
   return {
-    html: `<div class="screen wide">${topbar({ back: me().role === 'field' ? '#/handover' : '#/handovers' })}<main class="content">
-      <div class="row between"><div><div class="eyebrow">🤝 ${esc(h('handover'))} · v${x.version}</div><h1 class="h1">${esc(farmTitle(f))}</h1><div class="row" style="margin-top:8px">${statusTag(x.status)}<span class="small muted">${esc(timeLabel(new Date(x.submitted_at).getTime()))}</span></div></div>
+    html: `<div class="screen wide">${topbar({ back: asClient() ? '#/client/handovers' : me().role === 'field' ? '#/handover' : '#/handovers' })}<main class="content">
+      <div class="row between"><div><div class="eyebrow">${esc(h(asClient() ? 'portal' : 'handover'))} · v${x.version}</div><h1 class="h1">${esc(farmTitle(f))}</h1><div class="row" style="margin-top:8px">${statusTag(x.status)}<span class="small muted">${esc(timeLabel(new Date(x.submitted_at).getTime()))}</span></div></div>
         <button class="btn sm" data-act="pdf">⬇ ${esc(h('pdf'))}</button></div>
       ${x.status !== 'full' ? `<div class="card flat small" style="background:#fbefd2">${esc(h('not_accepted'))}</div>` : ''}
       ${mgr ? `<div class="card flat row between" data-pub style="background:${x.published ? '#dcefe2' : '#fbefd2'}"><div><b>${esc(h(x.published ? 'published' : 'wait_approval'))}</b><div class="small">${esc(x.published ? timeLabel(new Date(w.published_at).getTime()) : h('not_published'))}${can ? '' : ` ${esc(h('view_only'))}`}</div></div>

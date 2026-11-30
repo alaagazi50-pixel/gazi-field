@@ -51,7 +51,7 @@ export function clientView() {
     html: `<div class="screen wide">${topbar()}<main class="content">
       ${isMgr(me()) ? mgrNav('client') : ''}
       <div class="row between"><div class="eyebrow">${esc(t('client_portal'))} · ${esc(state.project.name.toUpperCase())} · ${esc(state.project.country.toUpperCase())}</div>
-        <a class="btn sm ghost" href="#/handovers">🤝 ${esc(h('handover'))}</a>
+        <a class="btn sm ghost" href="#/client/handovers">✓ ${esc(h('portal'))}</a>
         <a class="btn sm" href="#/client/report">⬇ ${esc(t('progress_report'))} (PDF)</a></div>
       <div class="grid c4">
         ${kpi(avgOf(live) + '%', t('project_progress'))}
