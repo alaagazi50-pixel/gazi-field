@@ -1,12 +1,13 @@
 // Management: "sees the day in seconds" dashboard and the farm list.
 import { t, getLang } from './i18n.js';
+import { h } from './handover.js';
 import { STAGES, dateKey, hhmm, niceDate, farmProgress, farmStatus, materialsOf } from './data.js';
 import { state, me, user, team, teamFarm, farm, reportIssues, markFollowUp, remindTeam, refresh, addFarm, uploadDrawings, pushState, enablePush, testPush, resolveGeneral } from './store.js';
 import { esc, stageName, topbar, timeLabel, progressBar, fail, toast, parseGps, farmTitle, photoImg, videoEl, hydratePhotos, materialsTag } from './ui.js';
 
 export function mgrNav(active) {
   const a = (k, href, label) => `<a class="${active === k ? 'on' : ''}" href="${href}">${esc(label)}</a>`;
-  return `<nav class="segmented">${a('dash', '#/manage', t('dashboard'))}${me()?.role === 'supervisor' ? a('analysis', '#/manage/analysis', t('analysis')) : ''}${a('farms', '#/manage/farms', t('farms'))}${me()?.role === 'supervisor' ? a('people', '#/manage/people', t('people')) : ''}${a('client', '#/client', t('client_portal'))}</nav>`;
+  return `<nav class="segmented">${a('dash', '#/manage', t('dashboard'))}${me()?.role === 'supervisor' ? a('analysis', '#/manage/analysis', t('analysis')) : ''}${a('farms', '#/manage/farms', t('farms'))}${me()?.role === 'supervisor' ? a('people', '#/manage/people', t('people')) : ''}${a('handover', '#/handovers', h('handover'))}${a('client', '#/client', t('client_portal'))}</nav>`;
 }
 
 async function alertsCard() {

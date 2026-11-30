@@ -14,3 +14,6 @@ export const VAPID_PUBLIC_KEY = 'BID6OLCjBQU0YlQCEAQIae-rnqIp3XPg55YRLAJSLl5Miwa
 // Workers sign in with a username; behind the scenes it becomes <username>@USERNAME_DOMAIN.
 // Keep in sync with supabase/functions/admin-users/index.ts. No email is ever sent to these addresses.
 export const USERNAME_DOMAIN = 'users.gazi-field.app';
+
+// Edge Function that turns a worker's note into English for the handover report. Empty = off (the office writes it).
+export const HANDOVER_AI_FUNCTION = '';

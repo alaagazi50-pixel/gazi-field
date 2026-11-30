@@ -1,5 +1,6 @@
 // Field worker screens: choose a farm, the farm screen, and the daily update flow.
 import { t, getLang } from './i18n.js';
+import { h } from './handover.js';
 import { STAGES, CATEGORIES, STEP, LOCATION_RADIUS_KM, dateKey, hhmm, farmProgress, distanceKm, MATERIALS_AFTER, MAT_ORDER, materialsOf } from './data.js';
 import { state, save, me, farm, team, reportFor, reportIssues, savePhoto, saveVideo, discardVideo, VIDEO_MAX_MB, photoMeta, queueReport, queueIssue, newId, dismissFailed,
   rememberFarm, activeFarms, queueGeneral, isMgr } from './store.js';
@@ -51,6 +52,7 @@ export async function homeView() {
         <a class="action primary" href="#/choose">${ICONS.info}<span><strong>${esc(t('daily_report'))}</strong><small>${esc(t('daily_report_hint'))}</small></span></a>
         <a class="action warn" href="#/problem"><b aria-hidden="true">⚠</b><span><strong>${esc(t('urgent_btn'))}</strong><small>${esc(t('urgent_hint'))}</small></span></a>
         <a class="action plain" href="#/general"><b aria-hidden="true">📝</b><span><strong>${esc(t('general_report'))}</strong><small>${esc(t('general_hint'))}</small></span></a>
+        <a class="action plain" href="#/handover"><b aria-hidden="true">🤝</b><span><strong>${esc(h('handover'))}</strong><small>${esc(h('handover_hint'))}</small></span></a>
       </nav>
       ${recent.length ? `<div class="stack" style="gap:6px"><div class="eyebrow muted">${esc(t('recent_farms'))}</div><ul class="list">${recent.map(f => farmRow(f)).join('')}</ul></div>` : ''}
       ${mine.length ? `<div class="stack" style="gap:6px"><div class="eyebrow muted">${esc(t('sent_today'))}</div><ul class="list">

@@ -11,8 +11,9 @@ import { peopleView } from './people.js';
 import { analysisView } from './analysis.js';
 import { clientView, clientFarmView } from './client.js';
 import { progressReportView } from './report.js';
+import { handoverHomeView, handoverFlowView, handoversView, handoverDetailView } from './handover.js';
 
-export const APP_VERSION = '0.7.0';
+export const APP_VERSION = '0.8.0';
 
 // [path, view, roles allowed]. Roles: field (worker), manager, client.
 const ROUTES = [
@@ -36,6 +37,10 @@ const ROUTES = [
   ['/client', clientView, ['client', 'manager', 'supervisor']],
   ['/client/farm/:farmId', clientFarmView, ['client', 'manager', 'supervisor']],
   ['/client/report', progressReportView, ['client', 'manager', 'supervisor']],
+  ['/handover', handoverHomeView, ['field', 'manager', 'supervisor']],
+  ['/handover/:farmId', handoverFlowView, ['field', 'manager', 'supervisor']],
+  ['/handovers', handoversView, ['client', 'manager', 'supervisor']],
+  ['/handovers/:id', handoverDetailView, ['field', 'client', 'manager', 'supervisor']],
 ];
 
 function match(path) {
@@ -195,7 +200,8 @@ async function settingsView() {
     });
   }
   window.addEventListener('hashchange', render);
-  window.addEventListener('rerender', render);
+  // A background refresh never wipes a handover report that is being edited.
+  window.addEventListener('rerender', () => { if (!document.querySelector('form[data-review][data-dirty]')) render(); });
 
   const u = await restoreSession().catch(err => { console.warn(err); return null; });
   if (u && !saved) setLang(u.lang);
