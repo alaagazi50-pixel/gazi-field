@@ -13,7 +13,7 @@ import { clientView, clientFarmView } from './client.js';
 import { progressReportView } from './report.js';
 import { handoverHomeView, handoverFlowView, handoversView, handoverDetailView } from './handover.js';
 
-export const APP_VERSION = '0.8.1';
+export const APP_VERSION = '0.8.2';
 
 // [path, view, roles allowed]. Roles: field (worker), manager, client.
 const ROUTES = [

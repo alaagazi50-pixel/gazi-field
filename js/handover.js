@@ -35,7 +35,7 @@ async function load() {
   S = Object.assign({ recs: {}, rows: [], media: [], policy: null, can: false, error: null }, await kvGet(key()).catch(() => null));
 }
 const persist = () => (uid ? kvSet(key(), S) : Promise.resolve());
-const policy = () => ({ min_photos: 1, min_videos: 1, ...(S.policy || {}) });
+const policy = () => ({ ...(S.policy || {}) });
 const liveNotes = r => Object.entries(r.notes || {}).filter(([, n]) => !n.removed);
 const notesFor = (r, ref) => liveNotes(r).filter(([, n]) => n.ref === ref);
 const mediaOf = (r, section, kind) => (r.media || []).filter(m => m.section === String(section) && (!kind || m.kind === kind));
@@ -237,18 +237,30 @@ export function saveBlob(blob, name) { const a = document.createElement('a'); a.
 
 // ---------------- steps ----------------
 const STEPS = [{ k: 'details' }];
-for (const s of SECTIONS) {
-  for (const i of s.items) {
-    STEPS.push({ k: 'check', s, i });
-    if (s.videoAfter === i.id) STEPS.push({ k: 'video', s });
-  }
-  STEPS.push({ k: 'photo', s });
+for (const s of SECTIONS) for (const i of s.items) {
+  STEPS.push({ k: 'check', s, i });
+  for (const k of ['photo', 'video']) if (i.ev?.[k]) STEPS.push({ k, s, i, n: i.ev[k].n });     // what the checklist asks for this check
 }
 STEPS.push({ k: 'review' });
-const allNA = (r, s) => s.items.every(i => r.answers[i.id]?.v === 'na');
+// Photos and videos still missing, per check. Same rule as handover_short on the server. Photos taken for a whole system
+// by older versions of the app count for that system's checks, in order.
+export function short(x, ans = x.answers, hide = []) {
+  const out = [], ok = m => !hide.includes(m.id) && !m.big, media = x.media || [];
+  for (const s of SECTIONS) for (const k of ['photo', 'video']) {
+    let pool = media.filter(m => m.section === String(s.id) && m.kind === k && ok(m)).length;
+    for (const i of s.items) {
+      const n = i.ev?.[k]?.n; if (!n || ans[i.id]?.v === 'na') continue;
+      let d = Math.max(0, n - media.filter(m => m.section === i.id && m.kind === k && ok(m)).length);
+      const use = Math.min(d, pool); pool -= use; d -= use;
+      if (d > 0) out.push({ ref: k[0] + i.id, old: k[0] + s.id, s, i, k, need: n, have: n - d });
+    }
+  }
+  return out;
+}
 // The same rules the server applies (handover_missing): what still has to be done, in order, with the step to jump to.
 export function missing(r) {
-  const p = policy(), out = [], noteOk = ref => notesFor(r, ref).some(([, n]) => (n.text || '').trim() || (n.audio && r.media.some(m => m.id === n.audio)));
+  const out = [], noteOk = ref => notesFor(r, ref).some(([, n]) => (n.text || '').trim() || (n.audio && r.media.some(m => m.id === n.audio)));
+  const sh = short(r);
   STEPS.forEach((st, idx) => {
     if (st.k === 'details' && !r.details.date) out.push({ idx, text: h('date') });
     if (st.k === 'check') {
@@ -256,10 +268,15 @@ export function missing(r) {
       if (!v) out.push({ idx, text: `${L(st.s.name)}: ${L(st.i.q)}` });
       else if (v !== 'yes' && !noteOk(st.i.id)) out.push({ idx, text: `${h('needs_reason')}: ${L(st.i.q)}` });
     }
-    if ((st.k === 'photo' || st.k === 'video') && !allNA(r, st.s) && mediaOf(r, st.s.id, st.k).filter(m => !m.big).length < p[`min_${st.k}s`] && !noteOk(st.k[0] + st.s.id))
-      out.push({ idx, text: `${L(st.s.name)}: ${h('no_' + st.k)}` });
+    if (st.k === 'photo' || st.k === 'video') {
+      const g = sh.find(e => e.ref === st.k[0] + st.i.id);
+      if (g && !noteOk(g.ref) && !noteOk(g.old)) out.push({ idx, text: `${num(st.i.id)} ${L(st.s.name)}: ${h('no_' + st.k)} (${h('n_of', { have: g.have, n: g.need })})` });
+    }
   });
-  for (const m of r.media.filter(x => x.big)) out.push({ idx: m.section === 'general' ? STEPS.length - 1 : STEPS.findIndex(x => x.k === 'video' && String(x.s.id) === m.section), text: h('vid_big') });
+  for (const m of r.media.filter(x => x.big)) {
+    const i = STEPS.findIndex(x => x.k === m.kind && (x.i?.id === m.section || String(x.s?.id) === m.section));
+    out.push({ idx: i < 0 ? STEPS.length - 1 : i, text: h('vid_big') });
+  }
   return out;
 }
 // How far the handover is: checks still to answer, and systems where nothing at all is missing.
@@ -322,11 +339,16 @@ export async function handoverFlowView({ farmId }) {
   if (r.status !== 'draft' || r.submitWanted) return receipt(r, f);
   const idx = Math.min(r.pos || 0, STEPS.length - 1), st = STEPS[idx];
   const people = [...new Set([...Object.values(r.answers).map(a => a.by), ...r.media.map(m => m.by)])].filter(x => x && x !== uid).map(x => user(x)?.name).filter(Boolean);
-  const ref = st.k === 'check' ? st.i.id : st.k === 'photo' || st.k === 'video' ? st.k[0] + st.s.id : 'general';
+  const canSkip = st.k === 'photo' || st.k === 'video';
+  const ref = st.k === 'check' ? st.i.id : canSkip ? st.k[0] + st.i.id : 'general';
   const ans = st.k === 'check' ? r.answers[st.i.id]?.v : null;
-  const notes = notesFor(r, ref), list = st.s ? mediaOf(r, st.s.id, st.k) : [];
-  const needsWhy = ans && ans !== 'yes', canSkip = st.k === 'photo' || st.k === 'video';
-  const isReason = needsWhy || (canSkip && !list.length && notes.length);
+  // older drafts: photos taken for the whole system are shown at that system's first photo (or video) step
+  const first = canSkip && STEPS.find(x => x.k === st.k && x.s === st.s) === st;
+  const notes = canSkip ? [...notesFor(r, ref), ...notesFor(r, st.k[0] + st.s.id)] : notesFor(r, ref);
+  const list = canSkip ? [...mediaOf(r, st.i.id, st.k), ...(first ? mediaOf(r, st.s.id, st.k) : [])] : [];
+  const gap = canSkip && short(r).find(e => e.ref === ref), na = canSkip && r.answers[st.i.id]?.v === 'na';
+  const needsWhy = ans && ans !== 'yes';
+  const isReason = needsWhy || (canSkip && gap && notes.length);
 
   const noteBox = `<div class="stack ho-note">${needsWhy ? `<div class="strong">${esc(h('tell_why'))}</div>` : ''}
     ${notes.map(([id, n]) => `<div class="card flat stack" style="gap:6px;padding:12px" data-note="${id}">
@@ -350,12 +372,13 @@ export async function handoverFlowView({ farmId }) {
       <button class="linkbtn" data-v="nt" style="${ans === 'nt' ? 'font-weight:800' : ''}">${ans === 'nt' ? '✓ ' : ''}${esc(h('cant'))}</button>
       ${needsWhy || notes.length ? noteBox : `<button class="linkbtn" data-act="type" style="align-self:flex-start">+ ${esc(h('add_note'))}</button>`}
       <details class="small"><summary class="linkbtn">${esc(h('original'))}</summary><div class="card flat" style="padding:12px"><p style="margin:0 0 6px"><b>${num(st.i.id)}</b> ${esc(st.i.en)}</p><p style="margin:0" class="muted">${esc(st.i.pt)}</p></div></details>`;
-  if (canSkip) body = `<div class="ho-ic">${st.k === 'photo' ? '📷' : '🎬'}</div><p class="ho-q sm">${esc(L(st.s[st.k]))}</p>
+  if (canSkip) body = `<div class="row" style="gap:10px"><span class="ho-ic">${st.k === 'photo' ? '📷' : '🎬'}</span><span class="ho-need ${gap ? '' : 'ok'}">${esc(h('n_of', { have: st.n - (gap ? st.n - gap.have : 0), n: st.n }))}</span></div>
+      <p class="ho-q sm">${esc(L(st.i.ev[st.k]))}</p><div class="small muted">${num(st.i.id)} · ${esc(L(st.i.q))}</div>${na ? `<div class="card flat small">${esc(h('not_needed'))}</div>` : ''}
       <button class="btn" data-act="cap">${ICONS.camera} ${esc(h(st.k === 'photo' ? (list.length ? 'take_more' : 'take_photo') : 'take_video'))}</button>
       <button class="btn ghost sm" style="width:100%" data-act="gal">${esc(h('from_phone'))}</button>
       ${st.k === 'photo' ? `<div class="small">${list.length > 1 ? `<b>${esc(h('n_photos', { n: list.length }))}</b> · ` : ''}${esc(h('more_hint'))}</div>` : ''}
       ${list.length ? `<div class="ho-grid">${list.map(m => mediaTile(m, { remove: true })).join('')}</div>` : ''}
-      ${!list.length ? (notes.length ? noteBox : `<button class="linkbtn" data-act="type">${esc(h('cant_task'))}</button>`) : ''}
+      ${gap ? (notes.length ? noteBox : `<button class="linkbtn" data-act="type">${esc(h('cant_task'))}</button>`) : notes.length ? noteBox : ''}
       <div class="small muted">${esc(h('safety'))}</div>`;
   if (st.k === 'review') {
     const miss = missing(r), open = unresolved(r), wait = r.media.filter(m => m.pending).length, na = ITEMS.filter(i => r.answers[i.id]?.v === 'na');
@@ -372,14 +395,14 @@ export async function handoverFlowView({ farmId }) {
       <div class="ho-grid">${mediaOf(r, 'general').filter(m => m.kind !== 'audio').map(m => mediaTile(m, { remove: true })).join('')}</div>
       ${wait ? `<div class="small"><span class="tag amber">${esc(h('uploads_wait', { n: wait }))}</span></div>` : ''}${r.error ? `<div class="small" style="color:var(--red)">${esc(r.error)}</div>` : ''}`;
   }
-  const canNext = st.k === 'check' ? ans && (!needsWhy || notes.some(([, n]) => (n.text || '').trim() || n.audio)) : canSkip ? list.length || isReason || allNA(r, st.s) : true;
+  const canNext = st.k === 'check' ? ans && (!needsWhy || notes.some(([, n]) => (n.text || '').trim() || n.audio)) : canSkip ? !gap || isReason || na : true;
   const secIdx = st.s ? SECTIONS.indexOf(st.s) + 1 : 0;
   return {
     html: `<div class="screen"><header class="topbar"><a class="iconbtn flip" href="#/handover" aria-label="${esc(tApp('back'))}">${ICONS.close}</a><span class="brand">${esc(f.id)}</span><span class="muted small" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(f.name || '')}</span><span class="grow"></span>
         <button class="btn ghost xs" data-act="toreview">${esc(h('review'))}</button></header>
       <div class="flowbar"><i style="width:${answered(r) / 61 * 100}%"></i></div><div class="small muted ho-prog" data-progress>${esc(progressText(r))}</div>
       <main class="content">
-        ${st.s ? `<div class="row between"><span class="stepcount">${secIdx} / 9 · ${esc(L(st.s.name).toUpperCase())}</span><span class="small muted">${st.k === 'check' ? `${st.s.items.indexOf(st.i) + 1} / ${st.s.items.length}` : ''}</span></div>` : ''}
+        ${st.s ? `<div class="row between"><span class="stepcount">${secIdx} / 9 · ${esc(L(st.s.name).toUpperCase())}</span><span class="small muted">${st.i ? `${num(st.i.id)}${st.k === 'check' ? ` · ${st.s.items.indexOf(st.i) + 1} / ${st.s.items.length}` : ''}` : ''}</span></div>` : ''}
         ${people.length && st.k === 'details' ? `<div class="small muted">👥 ${esc(h('with'))} ${esc(people.join(', '))}</div>` : ''}
         ${body}<span class="spacer"></span>
         ${st.k === 'review' ? `<button class="btn" data-act="submit" ${missing(r).length ? 'disabled' : ''}>${esc(h('submit'))}</button>` : ''}
@@ -398,7 +421,7 @@ export async function handoverFlowView({ farmId }) {
         if (b.dataset.v !== 'yes' && !notes.length) setNote(r, newId(), { ref, text: '', lang: getLang(), en: null, ok: false });
         commit();
       }; });
-      const section = st.s ? st.s.id : 'general';
+      const section = canSkip ? st.i.id : st.s ? st.s.id : 'general';
       const photos = async cam => { for (const x of await pickPhotos(cam)) await addMedia(r, section, 'photo', x); return commit(); };
       const video = async cam => { primeAudio(); const x = await pickVideo(cam); if (!x) return; await addMedia(r, section, 'video', x); await commit(); prepareVideos().catch(fail); };
       on('cap', () => (st.k === 'photo' ? photos(true) : video(true))); on('gal', () => (st.k === 'photo' ? photos(false) : video(false)));
@@ -469,10 +492,11 @@ export function portalRows() {
 }
 // Everything unfinished, with its reason, in the order of the checklist (same rule as handover_unfinished on the server).
 export function exceptions(x) {
-  const p = policy(), out = [], why = ref => x.english.filter(e => e.ref === ref).map(e => e.en);
-  for (const s of SECTIONS) {
-    for (const i of s.items) { const v = x.answers[i.id]?.v || 'nt'; if (v === 'no' || v === 'nt') out.push({ ref: i.id, s, i, v, why: why(i.id) }); }
-    if (!s.items.every(i => x.answers[i.id]?.v === 'na')) for (const k of ['photo', 'video']) if (mediaOf(x, s.id, k).length < p[`min_${k}s`]) out.push({ ref: k[0] + s.id, s, k, why: why(k[0] + s.id) });
+  const out = [], why = (...refs) => x.english.filter(e => refs.includes(e.ref)).map(e => e.en), sh = short(x);
+  for (const s of SECTIONS) for (const i of s.items) {
+    const v = x.answers[i.id]?.v || 'nt';
+    if (v === 'no' || v === 'nt') out.push({ ref: i.id, s, i, v, why: why(i.id) });
+    for (const e of sh.filter(e => e.i === i)) out.push({ ...e, why: why(e.ref, e.old) });
   }
   return out;
 }
@@ -507,7 +531,7 @@ export async function handoverDetailView({ id }) {
   const f = farm(x.farm_id) || { id: x.farm_id, name: x.details.farm_name, region: x.details.region }, mgr = isMgr(me()) && !asClient();
   const can = mgr && S.can, edit = can && !x.published, w = x.raw || x, rv = w.review || {}, raw = mgr ? liveNotes(w) : [], exc = exceptions(x), lang = getLang() === 'pt' ? 'pt' : 'en';
   const tag = v => `<span class="tag ${v === 'yes' ? 'ok' : v === 'na' ? '' : 'warn'}">${esc(h(v || 'nt'))}</span>`;
-  const label = ref => (/^[pv]/.test(ref) ? `${L(sectionOf(ref.slice(1)).name)} · ${h(ref[0] === 'p' ? 'no_photo' : 'no_video')}` : ref === 'general' ? h('general_notes') : num(ref));
+  const label = ref => (/^[pv]/.test(ref) ? `${ref.includes('.') ? num(ref.slice(1)) : L(sectionOf(ref.slice(1)).name)} · ${h(ref[0] === 'p' ? 'no_photo' : 'no_video')}` : ref === 'general' ? h('general_notes') : num(ref));
   return {
     html: `<div class="screen wide">${topbar({ back: asClient() ? '#/client/handovers' : me().role === 'field' ? '#/handover' : '#/handovers' })}<main class="content">
       <div class="row between"><div><div class="eyebrow">${esc(h(asClient() ? 'portal' : 'handover'))} · v${x.version}</div><h1 class="h1">${esc(farmTitle(f))}</h1><div class="row" style="margin-top:8px">${statusTag(x.status)}<span class="small muted">${esc(timeLabel(new Date(x.submitted_at).getTime()))}</span></div></div>
@@ -516,7 +540,7 @@ export async function handoverDetailView({ id }) {
       ${mgr ? `<div class="card flat row between" data-pub style="background:${x.published ? '#dcefe2' : '#fbefd2'}"><div><b>${esc(h(x.published ? 'published' : 'wait_approval'))}</b><div class="small">${esc(x.published ? timeLabel(new Date(w.published_at).getTime()) : h('not_published'))}${can ? '' : ` ${esc(h('view_only'))}`}</div></div>
         ${can ? `<div class="row">${x.published ? `<button class="btn ghost sm" data-act="withdraw">${esc(h('withdraw'))}</button>` : `<button class="btn sm" data-act="publish">✓ ${esc(h('publish'))}</button>`}</div>` : ''}</div>` : ''}
       <div class="card flat stack" data-exc><div class="strong">${esc(h('unfinished'))} (${exc.length})</div>
-        ${exc.map(e => `<div dir="ltr"><b>${esc(label(e.ref))}</b>${e.i ? ` · ${esc(e.i[lang])} ${tag(e.v)}` : ''}<div class="small muted">${esc(e.why.join(' ') || h('no_reason'))}</div></div>`).join('') || esc(h('all_done'))}
+        ${exc.map(e => `<div dir="ltr"><b>${esc(label(e.ref))}</b>${e.v ? ` · ${esc(e.i[lang])} ${tag(e.v)}` : ` · ${esc(e.i[lang])} (${esc(h('n_of', { have: e.have, n: e.need }))})`}<div class="small muted">${esc(e.why.join(' ') || h('no_reason'))}</div></div>`).join('') || esc(h('all_done'))}
         ${x.english.filter(n => n.ref === 'general').map(n => `<p style="margin:0" dir="ltr">${esc(n.en)}</p>`).join('')}</div>
       ${edit ? `<form class="card stack form" data-review><div class="h3">${esc(h('approval'))}</div>
         <div class="strong">${esc(h('edit_details'))}</div><div class="grid c3">${['beneficiary', 'project_no', 'project', 'date'].map(k => `<label>${esc(h(k))}<input class="input" ${k === 'date' ? 'type="date"' : ''} data-det="${k}" value="${esc(x.details[k] || '')}"></label>`).join('')}</div>
@@ -537,7 +561,7 @@ export async function handoverDetailView({ id }) {
         <div class="row"><button class="btn sm" type="submit">${esc(h('save_draft'))}</button></div></form>` : ''}
       ${can && x.published ? `<div class="small muted">${esc(h('published_lock'))} <button class="linkbtn" data-act="amend">${esc(h('amend'))}</button></div>` : ''}
       ${SECTIONS.map(s => `<section class="card flat stack"><h2 class="h3">${num(s.id)}. ${esc(s[lang])}</h2><div class="tbl-wrap"><table class="tbl ho-tbl"><tbody>${s.items.map(i => `<tr><td class="num">${num(i.id)}</td><td>${esc(i[lang])}</td><td>${tag(x.answers[i.id]?.v)}</td></tr>`).join('')}</tbody></table></div>
-        <div class="ho-grid">${mediaOf(x, s.id).map(m => mediaTile(m, { download: true })).join('')}</div></section>`).join('')}
+        <div class="ho-grid">${x.media.filter(m => m.section === String(s.id) || m.section.startsWith(s.id + '.')).map(m => `<div>${mediaTile(m, { download: true })}<div class="small muted">${m.section.includes('.') ? num(m.section) : ''}</div></div>`).join('')}</div></section>`).join('')}
       ${mediaOf(x, 'general').length ? `<section class="card flat stack"><h2 class="h3">${esc(h('general_notes'))}</h2><div class="ho-grid">${mediaOf(x, 'general').map(m => mediaTile(m, { download: true })).join('')}</div></section>` : ''}
       <p class="small muted" dir="ltr" data-disclaimer>${esc(DISCLAIMER[lang])}</p>
     </main></div>`,

@@ -20,7 +20,8 @@ export async function handoverPdf(x, f) {
   await loadLib();
   const doc = new window.jspdf.jsPDF({ unit: 'mm', format: 'a4', compress: true });
   const W = 210, M = 14, CW = W - 2 * M, BOTTOM = 280;
-  const logo = await fetch('assets/logo.jpg').then(r => r.blob()).then(dataUrl);
+  const img = p => fetch(p).then(r => r.blob()).then(dataUrl);
+  const [logo, client, edison] = await Promise.all([img('assets/logo.jpg'), img('assets/client-logo.jpg'), img('assets/edison-vision-logo.png')]);
   const st = STATUS[x.status] || STATUS.submitted, rid = `GAZI-HO-${f.id}-v${x.version}`, draft = !x.published;
   let y = 0;
   const color = c => doc.setTextColor(...c);
@@ -43,11 +44,14 @@ export async function handoverPdf(x, f) {
 
   // ---- cover block ----
   doc.addImage(logo, 'JPEG', M, 10, 62, 9.75);
+  // the client: first page only, smaller than GAZI GROUP
+  font(7, 'normal', GREY); doc.text('Produced by GAZI GROUP for:', W - M, 11.2, { align: 'right' });
+  doc.addImage(client, 'JPEG', W - M - 27.7, 12.6, 27.7, 8, 'client', 'FAST');
   doc.setFillColor(...GREEN); doc.rect(0, 25, W, 30, 'F');
   font(24, 'bold', [255, 255, 255]); doc.text('Farm Handover Report', M, 39);
   font(13, 'normal', [159, 211, 166]); doc.text(latin('Relatório de Entrega da Fazenda'), M, 47);
   font(9, 'normal', [255, 255, 255]); doc.text(rid, W - M, 50, { align: 'right' });
-  if (draft) { font(8.5, 'bold', [184, 67, 42]); doc.text('INTERNAL DRAFT - NOT APPROVED, NOT SENT TO THE CLIENT', W - M, 16.5, { align: 'right' }); }
+  if (draft) { font(8, 'bold', [255, 196, 120]); doc.text('INTERNAL DRAFT - NOT APPROVED, NOT SENT TO THE CLIENT', M, 52.5); }
   y = 65;
   doc.setFillColor(...st[2]); doc.roundedRect(M, y - 6, CW, 13, 2, 2, 'F');
   font(12, 'bold', [255, 255, 255]); doc.text(st[0], M + 5, y - .3); font(9, 'normal', [255, 255, 255]); doc.text(latin(st[1]), M + 5, y + 4.3); y += 16;
@@ -70,7 +74,7 @@ export async function handoverPdf(x, f) {
   if (x.status !== 'full') { para('This report records a handover that is not marked as fully handed over. It does not state that the client has accepted the farm.', 8.5, 'bold', st[2]); y += 1; }
   if (open.length) { para(`Unfinished work and reasons / Trabalho por concluir e motivos (${open.length})`, 10, 'bold', GREEN); y += 1; }
   for (const e of open) {
-    const title = e.i ? `${num(e.ref)}  ${e.i.en}` : `${num(e.s.id)}  ${e.s.en}: ${e.k} not available`, res = e.i ? ANS[e.v][0] : 'Missing / Em falta';
+    const title = e.v ? `${num(e.ref)}  ${e.i.en}` : `${num(e.i.id)}  ${e.i.en}: ${e.k} ${e.have} of ${e.need}`, res = e.v ? ANS[e.v][0] : (e.k === 'photo' ? 'Photo missing / Falta foto' : 'Video missing / Falta vídeo');
     font(9, 'bold'); const tl = doc.splitTextToSize(latin(title), CW - 44); font(9, 'normal'); const rl = doc.splitTextToSize(latin('Reason: ' + (e.why.join(' ') || 'not written yet')), CW - 8);
     room(tl.length * 4.1 + rl.length * 4.1 + 2); const top = y;
     font(9, 'bold', NAVY); doc.text(tl, M, y); font(8.5, 'bold', RED); doc.text(latin(res), W - M, top, { align: 'right' }); y += tl.length * 4.1;
@@ -79,7 +83,6 @@ export async function handoverPdf(x, f) {
   }
   if (!open.length) para('All checks are complete. / Todas as verificações estão completas.', 10, 'bold', [31, 138, 76]);
   for (const e of gen) { y += 1; para(e.en, 9.5); }
-  y += 2; para('This document is issued by the contractor, GAZI GROUP, and does not replace any certificate separately required by the client.', 8, 'italic', GREY);
 
   // ---- the 61 checks ----
   page();
@@ -96,6 +99,8 @@ export async function handoverPdf(x, f) {
       font(8, 'normal', GREY); doc.text(pt, M + 12, y); y += pt.length * 3.6;
       if (notes.length) { font(8, 'italic', [184, 99, 20]); doc.text(notes, M + 12, y); y += notes.length * 3.6; }
       font(8.5, 'bold', a[1]); doc.text(doc.splitTextToSize(latin(a[0]), 36), W - M, top, { align: 'right' });
+      for (const r of ['p', 'v']) for (const t of noteFor(r + i.id)) para(`${r === 'p' ? 'Photo' : 'Video'} not available: ${t}`, 8, 'italic', [184, 99, 20], tw, M + 12);
+      await photos(x.media.filter(m => m.section === i.id));   // the evidence for this check, right under it
       doc.setDrawColor(...LINE); doc.setLineWidth(.2); doc.line(M, y - 1, W - M, y - 1); y += 4;
     }
     for (const r of ['p', 'v']) for (const t of noteFor(r + s.id)) para(`${r === 'p' ? 'Photo' : 'Video'} not available: ${t}`, 8.5, 'italic', [184, 99, 20]);
@@ -115,14 +120,16 @@ export async function handoverPdf(x, f) {
   para(`Generated / Emitido: ${stamp}`, 8, 'bold', GREY); y += 1;
   para(DISCLAIMER.en, 8, 'normal', GREY); y += 1.5; para(DISCLAIMER.pt, 8, 'normal', GREY);
   const total = doc.getNumberOfPages();
-  for (let p = 1; p <= total; p++) { doc.setPage(p); font(7.5, 'normal', GREY); doc.text(latin(`${rid} · ${draft ? 'INTERNAL DRAFT - NOT APPROVED' : st[0]}`), M, 290); doc.text(`${p} / ${total}`, W - M, 290, { align: 'right' }); }
+  for (let p = 1; p <= total; p++) {
+    doc.setPage(p); font(6.5, 'normal', GREY); doc.text('Powered by', W / 2 + 1, 290, { align: 'right' }); doc.addImage(edison, 'PNG', W / 2 + 2, 285.6, 6.2, 5.5, 'edison', 'FAST');   // every page, small
+    font(7.5, 'normal', GREY); doc.text(latin(`${rid} · ${draft ? 'INTERNAL DRAFT - NOT APPROVED' : st[0]}`), M, 290); doc.text(`${p} / ${total}`, W - M, 290, { align: 'right' }); }
   return doc.output('blob');
 
   async function photos(list) {
-    const pics = list.filter(m => m.kind === 'photo'), vids = list.filter(m => m.kind === 'video').length, w = (CW - 6) / 2, H = 64;
-    for (let k = 0; k < pics.length; k += 2) {
+    const pics = list.filter(m => m.kind === 'photo'), vids = list.filter(m => m.kind === 'video').length, w = (CW - 12) / 3, H = 48;
+    for (let k = 0; k < pics.length; k += 3) {
       room(H + 5);
-      for (const [c, m] of [pics[k], pics[k + 1]].entries()) {
+      for (const [c, m] of [pics[k], pics[k + 1], pics[k + 2]].entries()) {
         if (!m) continue;
         const blob = await mediaBlob(m).catch(() => null), left = M + c * (w + 6);
         doc.setDrawColor(...LINE); doc.rect(left, y, w, H);
